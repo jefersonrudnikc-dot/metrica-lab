@@ -885,6 +885,12 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
           <div class="field"><label for="clicks">Cliques</label><input id="clicks" type="text" inputmode="numeric" autocomplete="off" data-kind="count" value="10.000" placeholder="0"></div>
           <div class="field"><label for="leads">Leads ou conversões</label><input id="leads" type="text" inputmode="numeric" autocomplete="off" data-kind="count" value="200" placeholder="0"></div>
           <div class="field"><label for="revenue">Receita atribuída <span class="opt">opcional</span></label><input id="revenue" type="text" inputmode="numeric" autocomplete="off" data-kind="money" value="R$ 18.000,00" placeholder="R$ 0,00"></div>
+          <div class="field"><label for="orders">Pedidos ou compras <span class="opt">opcional</span></label><input id="orders" type="text" inputmode="numeric" autocomplete="off" data-kind="count" placeholder="0"></div>
+          <div class="field"><label for="reach">Alcance <span class="opt">opcional</span></label><input id="reach" type="text" inputmode="numeric" autocomplete="off" data-kind="count" placeholder="0"></div>
+          <div class="field"><label for="sessions">Sessões do Analytics <span class="opt">opcional</span></label><input id="sessions" type="text" inputmode="numeric" autocomplete="off" data-kind="count" placeholder="0"></div>
+          <div class="field"><label for="margin">Margem de contribuição (%) <span class="opt">opcional</span></label><input id="margin" type="number" inputmode="numeric" min="0" max="100" step="1" autocomplete="off" placeholder="Ex.: 35"></div>
+          <div class="field"><label for="bounce">Taxa de rejeição (%) <span class="opt">opcional</span></label><input id="bounce" type="number" inputmode="numeric" min="0" max="100" step="1" autocomplete="off" placeholder="Ex.: 60"></div>
+          <div class="field"><label for="cpaTarget">Meta de CPA <span class="opt">opcional</span></label><input id="cpaTarget" type="text" inputmode="numeric" autocomplete="off" data-kind="money" placeholder="R$ 0,00"></div>
         </div>
         <button class="ghost" id="resetBtn" type="button">Restaurar exemplo</button>
         <p class="privacy">Use dados fictícios ou agregados. Não insira informações pessoais ou confidenciais.</p>
@@ -911,7 +917,8 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
           <div class="block">
             <div class="block-head"><div><h2>Objetivo e meta</h2><p class="desc">Com a meta de CPL, o Raio-X classifica o custo em vez de só mostrá-lo.</p></div></div>
             <div class="controls">
-              <div class="field"><label for="goal">Objetivo principal</label><select id="goal"><option value="leads">Gerar leads</option><option value="traffic">Gerar tráfego</option><option value="sales">Gerar vendas e receita</option></select></div>
+              <div class="field"><label for="canal">Canal</label><select id="canal"><option value="meta">Meta (Facebook/Instagram)</option><option value="google">Google</option><option value="linkedin">LinkedIn</option><option value="outro">Outro</option></select></div>
+              <div class="field"><label for="goal">Objetivo principal</label><select id="goal"><option value="leads">Gerar leads</option><option value="traffic">Gerar tráfego</option><option value="sales">Gerar vendas e receita</option><option value="awareness">Alcance e reconhecimento</option></select></div>
               <div class="field"><label for="target">Meta de CPL <span class="opt">opcional</span></label><input id="target" type="text" inputmode="numeric" autocomplete="off" data-kind="money" value="R$ 20,00" placeholder="R$ 0,00"></div>
             </div>
           </div>
@@ -1013,28 +1020,137 @@ function calc(){
   $('funnel').innerHTML = stage(st[0],1)+`<div class="pass"><span>${rate(d.clicks,d.impr,'das impressões geraram clique')}</span></div>`+stage(st[1],2)+`<div class="pass"><span>${rate(d.leads,d.clicks,'dos cliques viraram lead')}</span></div>`+stage(st[2],3);
 }
 
+/* ===== Referências por canal ======================================
+   PONTOS DE PARTIDA. Fontes em US$ (Madgicx, Metricool, WordStream,
+   Triple Whale, 2026), convertidas de forma aproximada. CALIBRAR com
+   dados do Brasil antes de publicar. Campo ausente = checagem pulada. */
+const REF = {
+  meta:     { cpc: 4,  ctr: 1.0, cpm: 60,  freq: 3.5 },
+  google:   { cpc: 6,  ctr: 3.0 },
+  linkedin: { cpc: 40, ctr: 0.6, cpm: 200, freq: 3 },
+  outro:    {}
+};
+const CONV_MIN = 1; // % de cliques que viram pedido (mínimo de referência)
+
+/* Lê um campo: null se vazio, número se preenchido */
+const valOf = id => $(id).value.trim() === '' ? null : num(id);
+
+/* Métricas derivadas. Qualquer valor sem dado vira null. */
+function metrics(){
+  const spend = valOf('spend'), impr = valOf('impr'), clicks = valOf('clicks'), leads = valOf('leads'),
+        revenue = valOf('revenue'), orders = valOf('orders'), reach = valOf('reach'),
+        marginPct = valOf('margin'), sessions = valOf('sessions'), bounce = valOf('bounce'),
+        target = valOf('target'), cpaTarget = valOf('cpaTarget');
+  const margin = marginPct == null ? null : marginPct / 100;
+  const div = (a, b, k = 1) => (a != null && b) ? a / b * k : null;
+  return {
+    goal: $('goal').value, r: REF[$('canal').value] || {},
+    spend, impr, clicks, leads, revenue, orders, reach, margin, sessions, bounce, target, cpaTarget,
+    cpm: div(spend, impr, 1000),
+    ctr: div(clicks, impr, 100),
+    cpc: div(spend, clicks),
+    cpl: div(spend, leads),
+    cpa: div(spend, orders),
+    roas: div(revenue, spend),
+    ticket: div(revenue, orders),
+    convClick: div(orders, clicks, 100),
+    leadRate: div(leads, clicks, 100),
+    freq: div(impr, reach),
+    breakeven: (margin && margin > 0) ? 1 / margin : null
+  };
+}
+
+/* Cada checagem recebe m e devolve null (não dispara) ou [nível, título, texto].
+   goal: 'todos' | 'sales' | 'traffic' | 'awareness' | 'leads' */
+const CHECKS = [
+  // ---- Dados (todos os objetivos)
+  { goal:'todos', run: m => m.spend == null
+      ? ['warn','Informe o investimento','Sem ele, custos e eficiência não são calculados.'] : null },
+  { goal:'todos', run: m => (m.impr && m.clicks > m.impr)
+      ? ['warn','Revise os dados de volume','Há mais cliques que impressões. Confira se períodos e fontes são os mesmos.'] : null },
+  { goal:'todos', run: m => (m.clicks && m.leads > m.clicks)
+      ? ['warn','Revise a definição de conversão','Leads acima dos cliques. Pode ser atribuição ou janela de conversão, mas vale confirmar a origem.'] : null },
+  { goal:'todos', run: m => (m.clicks && m.orders > m.clicks)
+      ? ['warn','Revise os pedidos','Há mais pedidos que cliques. Confira a fonte dos dados e a janela de atribuição.'] : null },
+
+  // ---- Vendas e conversão
+  // ROAS entra só como leitura, nunca como meta
+  { goal:'sales', run: m => (m.roas == null) ? null : m.roas < 1
+      ? ['warn', `ROAS de ${fmt(m.roas,2)}x`, 'Cada R$ 1 investido volta com menos de R$ 1 em receita. A campanha perde dinheiro antes de qualquer custo do produto.'] : null },
+  { goal:'sales', run: m => (m.roas == null || m.breakeven == null) ? null
+      : (m.roas >= 1 && m.roas < m.breakeven)
+        ? ['warn','Receita não cobre a margem', `Com margem de ${fmt(m.margin*100,1)}%, o ROAS precisa chegar a ${fmt(m.breakeven,2)}x. Hoje está em ${fmt(m.roas,2)}x.`] : null },
+  { goal:'sales', run: m => (m.roas == null || m.breakeven == null) ? null : m.roas >= m.breakeven
+      ? ['good','Campanha lucrativa com essa margem','Antes de escalar, confirme se o ROAS se mantém em outras semanas e se a margem já inclui frete, impostos e taxas.'] : null },
+  { goal:'sales', run: m => (m.convClick == null) ? null : m.convClick < CONV_MIN
+      ? ['warn', `Conversão de ${fmt(m.convClick,2)}%`, 'Muitos cliques não viram pedido. Revise página, preço, frete, checkout e aderência entre anúncio e oferta.'] : null },
+  { goal:'sales', run: m => (m.convClick != null && m.convClick >= CONV_MIN*2 && m.orders < 30)
+      ? ['info','Conversão boa, volume pequeno','O funil converte bem, mas há poucos pedidos. O limite pode ser orçamento ou alcance, não a oferta.'] : null },
+  { goal:'sales', run: m => (m.cpa == null || m.ticket == null) ? null : m.cpa > m.ticket
+      ? ['warn','Custo por compra maior que o ticket', `Cada venda custa R$ ${fmt(m.cpa,2)} em mídia e vale em média R$ ${fmt(m.ticket,2)}.`] : null },
+  { goal:'sales', run: m => (m.cpa == null || m.cpaTarget == null) ? null
+      : m.cpa > m.cpaTarget
+        ? ['warn','CPA acima da meta', `CPA de R$ ${fmt(m.cpa,2)} contra meta de R$ ${fmt(m.cpaTarget,2)}.`]
+        : ['good','CPA dentro da meta', `CPA de R$ ${fmt(m.cpa,2)}, igual ou abaixo da meta de R$ ${fmt(m.cpaTarget,2)}.`] },
+  { goal:'sales', run: m => (m.spend > 0 && m.orders === 0)
+      ? ['warn','Nenhuma compra registrada','Confira se o rastreamento de compras está ativo e se a janela de atribuição não está curta demais.'] : null },
+
+  // ---- Tráfego
+  { goal:'traffic', run: m => (m.cpc == null || !m.r.cpc) ? null : m.cpc > m.r.cpc
+      ? ['warn','CPC acima da referência', `Cada clique custou R$ ${fmt(m.cpc,2)}; a referência do canal vai até R$ ${fmt(m.r.cpc,2)}. Teste público, lance e criativo antes de aumentar verba.`] : null },
+  { goal:'traffic', run: m => (m.ctr == null || !m.r.ctr) ? null : m.ctr < m.r.ctr
+      ? ['warn','CTR abaixo da referência', `CTR de ${fmt(m.ctr,2)}%, contra ${fmt(m.r.ctr,2)}% de referência. Teste gancho, formato e segmentação.`]
+      : ['good','CTR na referência', `CTR de ${fmt(m.ctr,2)}%, igual ou acima de ${fmt(m.r.ctr,2)}%.`] },
+  { goal:'traffic', run: m => (m.sessions == null || !m.clicks) ? null : (m.sessions / m.clicks) < 0.6
+      ? ['warn','Cliques que não chegam ao site', `Só ${fmt(m.sessions/m.clicks*100,0)}% dos cliques viraram sessão. Verifique velocidade, redirecionamentos e rastreamento.`] : null },
+  { goal:'traffic', run: m => (m.bounce == null) ? null : m.bounce > 70
+      ? ['warn','Taxa de rejeição alta', `${fmt(m.bounce,0)}% das visitas saem sem interagir. Compare a página com a promessa do anúncio.`] : null },
+  { goal:'traffic', run: m => (m.spend > 0 && m.orders == null && m.leads == null)
+      ? ['info','Campanha mede só volume','Sem leads ou pedidos informados, o retorno não pode ser avaliado. Considere acompanhar um evento de conversão.'] : null },
+
+  // ---- Alcance e reconhecimento
+  { goal:'awareness', run: m => (m.freq == null || !m.r.freq) ? null : m.freq > m.r.freq
+      ? ['warn','Frequência alta', `Cada pessoa viu o anúncio em média ${fmt(m.freq,1)} vezes, acima de ${fmt(m.r.freq,1)}. Isso tende a encarecer e cansar a audiência.`]
+      : ['good','Frequência saudável', `Média de ${fmt(m.freq,1)} impressões por pessoa, dentro da referência.`] },
+  { goal:'awareness', run: m => (m.cpm == null || !m.r.cpm) ? null : m.cpm > m.r.cpm
+      ? ['warn','CPM acima da referência', `Mil impressões custaram R$ ${fmt(m.cpm,2)}. Pode ser leilão competitivo ou público restrito.`] : null },
+  { goal:'awareness', run: () => ['info','Leitura para reconhecimento','Este objetivo não se julga por conversão. Acompanhe lembrança de marca, visitas ao perfil e buscas pela marca.'] },
+
+  // ---- Leads (regras atuais, reorganizadas)
+  { goal:'leads', run: m => (m.spend > 0 && (m.leads == null || m.leads === 0))
+      ? ['warn','Nenhum lead informado','Confira se o rastreamento de conversões funciona e se o formulário recebe envios.'] : null },
+  { goal:'leads', run: m => (m.leadRate == null) ? null : m.leadRate === 0
+      ? ['warn','Conversão clique → lead de 0%','Há cliques, mas nenhum lead. Investigue página de destino, formulário, velocidade, oferta e aderência com o anúncio.']
+      : ['info', `Conversão clique → lead de ${fmt(m.leadRate,2)}%`, 'Se há volume de cliques mas poucos viram leads, investigue página de destino, formulário, velocidade, oferta e aderência entre anúncio e página.'] },
+  { goal:'leads', run: m => (m.cpl == null || !m.target) ? null : m.cpl > m.target
+      ? ['warn', `CPL ${fmt((m.cpl-m.target)/m.target*100,1)}% acima da meta`, 'Investigue custo de mídia e taxa de conversão antes de aumentar o orçamento.']
+      : ['good','CPL dentro da meta','O CPL está igual ou abaixo da meta. Verifique também a qualidade dos leads e o avanço no funil.'] },
+  { goal:'leads', run: m => (m.cpl == null || m.target) ? null
+      : ['info', `CPL atual de R$ ${fmt(m.cpl,2)}`, 'Sem meta de CPL, não é possível classificar esse custo. Defina um máximo aceitável com base na economia do negócio.'] },
+];
+
 function diagnose(){
-  const d = data(), goal = $('goal').value, target = num('target'), out = [];
-  if(!d.spend) out.push(['warn','Informe o investimento','Adicione o valor investido para calcular custos e eficiência.']);
-  if(d.impr && d.clicks > d.impr) out.push(['warn','Revise os dados de volume','O número de cliques está maior que o de impressões. Confira se os períodos e as fontes são os mesmos.']);
-  if(d.clicks && d.leads > d.clicks) out.push(['warn','Revise a definição de conversão','Os leads estão acima dos cliques. Isso pode acontecer em algumas configurações de atribuição, mas vale confirmar a origem e a janela de conversão.']);
-  if(d.impr && d.clicks <= d.impr) out.push(['info','Taxa de cliques de '+fmt(d.clicks/d.impr*100)+'%','Avalie se o anúncio, a segmentação e a mensagem atraem o público certo. Compare o CTR com campanhas do mesmo canal e objetivo.']);
-  if(d.clicks && goal==='leads'){const r=d.leads/d.clicks*100;out.push([r===0?'warn':'info','Conversão de clique para lead de '+fmt(r)+'%','Se há volume de cliques mas poucos viram leads, investigue página de destino, formulário, velocidade, oferta e aderência entre anúncio e página.'])}
-  const cpl = d.leads ? d.spend/d.leads : 0;
-  if(d.leads){
-    if(target){const gap=(cpl-target)/target*100;out.push(gap>0?['warn','CPL '+fmt(gap,1)+'% acima da meta','Investigue custo de mídia e taxa de conversão antes de aumentar o orçamento.']:['good','CPL dentro da meta','O CPL está igual ou abaixo da meta. Verifique também a qualidade dos leads e o avanço deles no funil.'])}
-    else out.push(['info','CPL atual de '+brl(cpl),'Sem uma meta ou referência comparável, não é possível classificar esse custo. Defina um CPL máximo aceitável com base na economia do negócio.']);
-  } else if(goal==='leads') out.push(['warn','Nenhum lead informado','Confira se o rastreamento de conversões funciona e se o formulário está recebendo envios.']);
-  if(goal==='traffic') out.push(['info','Foco em tráfego','Além de CPC e CTR, avalie a qualidade da visita: sessões engajadas, páginas vistas e ações relevantes no site.']);
-  if(goal==='sales') out.push(['info','Foco em vendas','Inclua a receita atribuída e, se possível, margem e taxa de fechamento. ROAS sozinho não representa lucro.']);
-  const order={warn:0,good:1,info:2}; out.sort((a,b)=>order[a[0]]-order[b[0]]);
-  const label={warn:'Atenção',good:'Positivo',info:'Leitura'};
-  $('diagnosis').innerHTML = out.map(([s,t,p])=>`<li class="finding"><div><span class="status ${s}">${label[s]}</span></div><div><h3>${t}</h3><p>${p}</p></div></li>`).join('');
-  const warns = out.filter(o=>o[0]==='warn').length;
-  $('summary').innerHTML = warns ? `<b>${warns}</b> ${warns>1?'pontos':'ponto'} de atenção` : 'Nenhum ponto de atenção';
-  const show = target>0 && cpl>0; $('bulletBlock').hidden = !show;
-  if(show){const max=Math.max(cpl,target)*1.25;
-    $('bullet').innerHTML=`<div class="bullet-track" role="img" aria-label="CPL atual ${brl(cpl)}, meta ${brl(target)}"><span class="bullet-bar${cpl>target?' over':''}" style="width:${cpl/max*100}%"></span><span class="bullet-target" style="left:calc(${target/max*100}% - 1px)"></span></div><div class="bullet-legend"><span>CPL atual <b>${brl(cpl)}</b></span><span>Meta <b>${brl(target)}</b></span></div>`}
+  const m = metrics(), out = [];
+  for (const c of CHECKS){
+    if (c.goal !== 'todos' && c.goal !== m.goal) continue;
+    const res = c.run(m);
+    if (res) out.push(res);
+  }
+  const order = {warn:0, good:1, info:2};
+  out.sort((a, b) => order[a[0]] - order[b[0]]);
+  const label = {warn:'Atenção', good:'Positivo', info:'Leitura'};
+  $('diagnosis').innerHTML = out.map(([s,t,p]) =>
+    `<li class="finding"><div><span class="status ${s}">${label[s]}</span></div><div><h3>${t}</h3><p>${p}</p></div></li>`).join('');
+  const warns = out.filter(o => o[0] === 'warn').length;
+  $('summary').innerHTML = warns ? `<b>${warns}</b> ${warns > 1 ? 'pontos' : 'ponto'} de atenção` : 'Nenhum ponto de atenção';
+
+  // Barra CPL x meta (comportamento original, mantido)
+  const show = m.target > 0 && m.cpl > 0;
+  $('bulletBlock').hidden = !show;
+  if (show){
+    const max = Math.max(m.cpl, m.target) * 1.25;
+    $('bullet').innerHTML = `<div class="bullet-track" role="img" aria-label="CPL atual ${brl(m.cpl)}, meta ${brl(m.target)}"><span class="bullet-bar${m.cpl > m.target ? ' over' : ''}" style="width:${m.cpl/max*100}%"></span><span class="bullet-target" style="left:calc(${m.target/max*100}% - 1px)"></span></div><div class="bullet-legend"><span>CPL atual <b>${brl(m.cpl)}</b></span><span>Meta <b>${brl(m.target)}</b></span></div>`;
+  }
 }
 
 function nice(v){const p=10**Math.floor(Math.log10(v)),m=v/p;return (m<=1?1:m<=1.5?1.5:m<=2?2:m<=2.5?2.5:m<=5?5:10)*p}
